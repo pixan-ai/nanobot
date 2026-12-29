@@ -2193,7 +2193,7 @@ class TelegramChannel(BaseChannel):
                     "metadata": metadata,
                     "session_key": session_key,
                 }
-                self._start_typing(str_chat_id)
+                self._start_typing(str_chat_id, self._topic_id(message))
                 await self._add_reaction(str_chat_id, message.message_id, self.config.react_emoji)
             buf = self._media_group_buffers[key]
             if content and content != "[empty message]":
@@ -2203,7 +2203,7 @@ class TelegramChannel(BaseChannel):
                 self._media_group_tasks[key] = asyncio.create_task(self._flush_media_group(key))
             return
 
-        self._start_typing(str_chat_id)
+        self._start_typing(str_chat_id, self._topic_id(message))
         await self._add_reaction(str_chat_id, message.message_id, self.config.react_emoji)
 
         await self._handle_message(
@@ -2230,9 +2230,16 @@ class TelegramChannel(BaseChannel):
         finally:
             self._media_group_tasks.pop(key, None)
 
-    def _start_typing(self, chat_id: str) -> None:
+    @staticmethod
+    def _topic_id(message: object) -> int | None:
+        # Outside topics, message_thread_id is only the first message of a reply chain.
+        if not getattr(message, "is_topic_message", None):
+            return None
+        return getattr(message, "message_thread_id", None)
+
+    def _start_typing(self, chat_id: str, topic_id: int | None) -> None:
         self._stop_typing(chat_id)
-        self._typing_tasks[chat_id] = asyncio.create_task(self._typing_loop(chat_id))
+        self._typing_tasks[chat_id] = asyncio.create_task(self._typing_loop(chat_id, topic_id))
 
     def _stop_typing(self, chat_id: str) -> None:
         task = self._typing_tasks.pop(chat_id, None)
@@ -2263,11 +2270,13 @@ class TelegramChannel(BaseChannel):
         except Exception as e:
             self.logger.debug("reaction removal failed: {}", e)
 
-    async def _typing_loop(self, chat_id: str) -> None:
+    async def _typing_loop(self, chat_id: str, topic_id: int | None) -> None:
         try:
             with suppress(asyncio.CancelledError):
                 while self._app:
-                    await self._app.bot.send_chat_action(chat_id=int(chat_id), action="typing")
+                    await self._app.bot.send_chat_action(
+                        chat_id=int(chat_id), action="typing", message_thread_id=topic_id,
+                    )
                     await asyncio.sleep(4)
         except Exception as e:
             self.logger.debug("Typing indicator stopped for {}: {}", chat_id, e)
@@ -2368,7 +2377,7 @@ class TelegramChannel(BaseChannel):
             with suppress(Exception):
                 await query_message.edit_reply_markup(reply_markup=None)
         self.logger.debug("Inline button tap from {}: {}", sender_id, button_label)
-        self._start_typing(str(chat_id))
+        self._start_typing(str(chat_id), self._topic_id(query_message))
         await self._handle_message(
             sender_id=sender_id,
             chat_id=str(chat_id),

@@ -1918,7 +1918,7 @@ async def test_group_policy_mention_and_open_routing() -> None:
             handled.append(kwargs)
 
         channel._handle_message = capture_handle
-        channel._start_typing = lambda _chat_id: None
+        channel._start_typing = lambda _chat_id, _topic_id: None
         return channel, handled
 
     channel, handled = make_recording_channel("mention")
@@ -1964,7 +1964,7 @@ async def test_on_message_location_formatting() -> None:
         handled.append(kwargs)
 
     channel._handle_message = capture_handle
-    channel._start_typing = lambda _chat_id: None
+    channel._start_typing = lambda _chat_id, _topic_id: None
 
     await channel._on_message(
         _make_telegram_update(location=SimpleNamespace(latitude=48.8566, longitude=2.3522)),
@@ -2034,7 +2034,7 @@ async def test_extract_reply_context_variants() -> None:
 @pytest.mark.asyncio
 async def test_telegram_reply_context_in_topic() -> None:
     channel = _make_channel(react_emoji="")
-    channel._start_typing = lambda _chat_id: None
+    channel._start_typing = lambda _chat_id, _topic_id: None
     chat = {"id": 123, "type": "private"}
     reply = {
         "message_id": 2, "date": 1, "chat": chat,
@@ -2187,7 +2187,7 @@ async def test_on_message_reply_to_media_attachments_and_fallback(
             handled.append(kwargs)
 
         channel._handle_message = capture_handle
-        channel._start_typing = lambda _chat_id: None
+        channel._start_typing = lambda _chat_id, _topic_id: None
 
         update = _make_telegram_update(
             text="what is the image?", reply_to_message=_photo_reply("reply_photo_fid")
@@ -2207,7 +2207,7 @@ async def test_on_message_reply_to_media_attachments_and_fallback(
         handled.append(kwargs)
 
     channel._handle_message = capture_fallback
-    channel._start_typing = lambda _chat_id: None
+    channel._start_typing = lambda _chat_id, _topic_id: None
     update = _make_telegram_update(text="what is this?", reply_to_message=_photo_reply("x"))
     await channel._on_message(update, None)
     assert len(handled) == 1
@@ -2233,7 +2233,7 @@ async def test_on_message_reply_to_media_attachments_and_fallback(
             handled.append(kwargs)
 
         channel._handle_message = capture_captioned
-        channel._start_typing = lambda _chat_id: None
+        channel._start_typing = lambda _chat_id, _topic_id: None
         update = _make_telegram_update(
             text="what breed is this?",
             reply_to_message=_photo_reply("cat_fid", caption="A cute cat"),
@@ -2501,7 +2501,7 @@ async def test_unauthorized_private_user_pairing_across_entry_points(monkeypatch
 
     channel = _make_channel(allow_from=["999"], group_policy="open")
     started_typing: list[str] = []
-    channel._start_typing = lambda chat_id: started_typing.append(chat_id)
+    channel._start_typing = lambda chat_id, _topic_id: started_typing.append(chat_id)
     channel._add_reaction = AsyncMock(return_value=None)
     channel._download_message_media = AsyncMock(return_value=([], []))
     await channel._on_message(_make_telegram_update(text="hello", chat_type="private"), None)
@@ -2716,7 +2716,7 @@ async def test_callback_query_authorization_and_inaccessible_message() -> None:
 
     channel = _make_channel(ready=False, inline_keyboards=True, language="ja")
     channel._handle_message = AsyncMock()
-    channel._start_typing = lambda _chat_id: None
+    channel._start_typing = lambda _chat_id, _topic_id: None
     inaccessible_query = SimpleNamespace(
         id="cb_inaccessible",
         data="/goal",
@@ -2800,3 +2800,43 @@ async def test_compaction_notice_delivery_and_tracking() -> None:
         chat_id=999, message_id=101, text="Context compacted.",
     )
     assert channel._compaction_notices == {("999", "c2"): 202}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["message", "album", "button"])
+@pytest.mark.parametrize(
+    ("thread_id", "is_topic_message", "expected"),
+    [
+        (42, True, 42),
+        # In a chain of replies the thread id is a message id, not a topic.
+        (42, None, None),
+        (None, None, None),
+    ],
+)
+async def test_typing_indicator_targets_topic(source, thread_id, is_topic_message, expected) -> None:
+    channel = _make_channel(group_policy="open")
+    channel._handle_message = AsyncMock()
+    channel._add_reaction = AsyncMock()
+    channel._app.bot.send_chat_action = AsyncMock()
+    update = _make_telegram_update(text="hello")
+    message = update.message
+    message.message_thread_id = thread_id
+    message.is_topic_message = is_topic_message
+    if source == "album":
+        message.media_group_id = "album-1"
+        channel._flush_media_group = AsyncMock()
+    if source == "button":
+        message.chat.id = message.chat_id
+        update.callback_query = SimpleNamespace(
+            id="cb_1", data="Yes", answer=AsyncMock(), message=message,
+        )
+        await channel._on_callback_query(update, None)
+    else:
+        await channel._on_message(update, None)
+    await asyncio.sleep(0)
+    channel._stop_typing(str(message.chat_id))
+
+    channel._app.bot.send_chat_action.assert_awaited_once()
+    kwargs = channel._app.bot.send_chat_action.await_args.kwargs
+    assert (kwargs["chat_id"], kwargs["action"]) == (-100123, "typing")
+    assert kwargs.get("message_thread_id") == expected
