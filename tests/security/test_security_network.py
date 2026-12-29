@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.request import getproxies_environment
 
 import httpx
@@ -340,6 +340,32 @@ def test_env_proxy_helpers_and_contains_internal_url(monkeypatch) -> None:
         assert not contains_internal_url("curl https://example.com/api/data")
 
     assert not contains_internal_url("echo hello && ls -la")
+
+
+@pytest.mark.parametrize(
+    ("command", "proxies", "blocked"),
+    [
+        ("curl https://api.example.com/repos", {"https": "http://proxy:8080"}, False),
+        ("curl http://api.example.com:8080?q=1", {"http": "http://proxy:8080"}, False),
+        ("curl https://api.example.com/repos", {}, True),
+        ("curl https://api.example.com/repos", {"https": "http://proxy:8080", "no": "example.com"}, True),
+        ("curl https://a.example.com https://b.internal", {"https": "http://proxy:8080", "no": "b.internal"}, True),
+        ("curl http://localhost/", {"http": "http://proxy:8080"}, True),
+        ("curl http://169.254.169.254/", {"http": "http://proxy:8080"}, True),
+        # The shell can turn these into an internal address after the check.
+        ("H=169.254.169.254; curl http://$H/", {"http": "http://proxy:8080"}, True),
+        ("P=x@169.254.169.254; curl http://api.example.com:$P/", {"http": "http://proxy:8080"}, True),
+        ("curl http://169.254.169.25{4,4}/", {"http": "http://proxy:8080"}, True),
+        ("curl http://169.254.169.25\\4/", {"http": "http://proxy:8080"}, True),
+    ],
+)
+def test_contains_internal_url_without_local_dns(monkeypatch, command, proxies, blocked) -> None:
+    monkeypatch.setattr("nanobot.security.network.getproxies", lambda: proxies)
+    monkeypatch.setattr(
+        "nanobot.security.network.socket.getaddrinfo",
+        Mock(side_effect=socket.gaierror("local DNS unavailable")),
+    )
+    assert contains_internal_url(command) is blocked
 
 
 def test_ssrf_whitelist_cgnat_behavior() -> None:

@@ -34,6 +34,7 @@ _BLOCKED_NETWORKS = [
 ]
 
 _URL_RE = re.compile(r"https?://[^\s\"'`;|<>]+", re.IGNORECASE)
+_LITERAL_AUTHORITY_RE = re.compile(r"https?://[a-z0-9._-]+(?::[0-9]+)?(?:[/?#]|\Z)", re.IGNORECASE)
 _URL_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _NUMERIC_IP_LABEL_RE = re.compile(r"^(?:0x[0-9a-f]+|[0-9]+)$")
 _allowed_networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
@@ -347,9 +348,14 @@ class PinnedDNSAsyncTransport(httpx.AsyncBaseTransport):
 
 
 def contains_internal_url(command: str, *, allow_loopback: bool = False) -> bool:
+    routes = ProxyRoutes()
     for m in _URL_RE.finditer(command):
         url = m.group(0)
-        ok, _ = validate_url_target(url, allow_loopback=allow_loopback)
+        # The shell can expand anything else into an internal address after this check.
+        literal = _LITERAL_AUTHORITY_RE.match(url) is not None
+        ok, _ = validate_url_target(
+            url, allow_loopback=allow_loopback, trust_remote_dns=literal and routes.proxy_for(url) is not None,
+        )
         if not ok:
             return True
     return False
