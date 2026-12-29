@@ -366,6 +366,10 @@ def test_abbreviate_filesystem_paths() -> None:
     assert tight.endswith("file.py")
     assert len(tight) <= 20
 
+    long_basename = abbreviate_path("/home/u/projects/" + "a" * 80 + ".py", max_len=40)
+    assert long_basename.startswith("\u2026/aaa")
+    assert len(long_basename) <= 40
+
     win_result = abbreviate_path("D:\\Documents\\GitHub\\nanobot\\src\\utils\\helpers.py", max_len=40)
     assert win_result.endswith("helpers.py")
     assert "nanobot" in win_result
@@ -404,6 +408,10 @@ def test_abbreviate_urls() -> None:
         result = abbreviate_path(url, max_len=max_len)
         for part in expected_parts:
             assert part in result, f"expected {part!r} in {result!r} for {url!r}"
+
+    long_domain = abbreviate_path("https://" + "d" * 50 + ".example.com/a/b/file.html", max_len=40)
+    assert long_domain.startswith("ddd")
+    assert len(long_domain) <= 40
 
 
 def test_set_and_consume_restart_notice_env_roundtrip(monkeypatch):

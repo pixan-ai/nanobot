@@ -28,6 +28,8 @@ def abbreviate_path(path: str, max_len: int = 40) -> str:
         return normalized[:max_len - 1] + "\u2026"
 
     basename = parts[-1]
+    if len(basename) > max_len - 2:
+        return "\u2026/" + basename[:max_len - 3] + "\u2026"
     budget = max_len - len(basename) - 3
 
     kept: list[str] = []
@@ -65,6 +67,9 @@ def _abbreviate_url(url: str, max_len: int = 40) -> str:
 
     if not basename:
         return url[: max_len - 1] + "\u2026"
+
+    if len(domain) > max_len - 3:
+        return domain[:max_len - 1] + "\u2026"
 
     budget = max_len - len(domain) - len(basename) - 4
     if budget < 0:
